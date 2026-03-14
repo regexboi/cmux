@@ -34,9 +34,23 @@ func sidebarActiveForegroundNSColor(
     appAppearance: NSAppearance? = NSApp?.effectiveAppearance
 ) -> NSColor {
     let clampedOpacity = max(0, min(opacity, 1))
-    let bestMatch = appAppearance?.bestMatch(from: [.darkAqua, .aqua])
-    let baseColor: NSColor = (bestMatch == .darkAqua) ? .white : .black
+    let baseColor = sidebarGhosttySelectionForegroundNSColor(appAppearance: appAppearance)
     return baseColor.withAlphaComponent(clampedOpacity)
+}
+
+private func sidebarGhosttyConfig(
+    preferredColorScheme: GhosttyConfig.ColorSchemePreference? = nil,
+    appAppearance: NSAppearance? = NSApp?.effectiveAppearance
+) -> GhosttyConfig {
+    let resolvedColorScheme = preferredColorScheme
+        ?? GhosttyConfig.currentColorSchemePreference(appAppearance: appAppearance)
+    return GhosttyConfig.load(preferredColorScheme: resolvedColorScheme)
+}
+
+private func sidebarGhosttySelectionForegroundNSColor(
+    appAppearance: NSAppearance? = NSApp?.effectiveAppearance
+) -> NSColor {
+    sidebarGhosttyConfig(appAppearance: appAppearance).selectionForeground
 }
 
 func cmuxAccentNSColor(for colorScheme: ColorScheme) -> NSColor {
@@ -75,12 +89,26 @@ func cmuxAccentColor() -> Color {
 }
 
 func sidebarSelectedWorkspaceBackgroundNSColor(for colorScheme: ColorScheme) -> NSColor {
-    cmuxAccentNSColor(for: colorScheme)
+    let preferredColorScheme: GhosttyConfig.ColorSchemePreference = colorScheme == .dark ? .dark : .light
+    return sidebarGhosttyConfig(preferredColorScheme: preferredColorScheme).selectionBackground
 }
 
 func sidebarSelectedWorkspaceForegroundNSColor(opacity: CGFloat) -> NSColor {
     let clampedOpacity = max(0, min(opacity, 1))
-    return NSColor.white.withAlphaComponent(clampedOpacity)
+    return sidebarGhosttySelectionForegroundNSColor().withAlphaComponent(clampedOpacity)
+}
+
+private func sidebarBackdropTintBaseColor(fallbackHex: String) -> NSColor {
+    let fallbackColor = NSColor(hex: fallbackHex) ?? .black
+    guard fallbackHex.caseInsensitiveCompare("#000000") == .orderedSame else {
+        return fallbackColor
+    }
+
+    let themeBackground = GhosttyApp.shared.defaultBackgroundColor
+    if themeBackground.isLightColor {
+        return themeBackground.darken(by: 0.06)
+    }
+    return themeBackground
 }
 struct ShortcutHintPillBackground: View {
     var emphasis: Double = 1.0
@@ -11522,13 +11550,21 @@ private struct SidebarBackdrop: View {
         let materialOption = SidebarMaterialOption(rawValue: sidebarMaterial)
         let blendingMode = SidebarBlendModeOption(rawValue: sidebarBlendMode)?.mode ?? .behindWindow
         let state = SidebarStateOption(rawValue: sidebarState)?.state ?? .active
-        let tintColor = (NSColor(hex: sidebarTintHex) ?? .black).withAlphaComponent(sidebarTintOpacity)
+        let backdropBaseColor = sidebarBackdropTintBaseColor(fallbackHex: sidebarTintHex)
+        let normalizedTintHex = sidebarTintHex
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "#", with: "")
+            .uppercased()
+        let usesThemeSolidBackground = materialOption == .sidebar && normalizedTintHex == "000000"
+        let tintColor = backdropBaseColor.withAlphaComponent(sidebarTintOpacity)
         let cornerRadius = CGFloat(max(0, sidebarCornerRadius))
         let useLiquidGlass = materialOption?.usesLiquidGlass ?? false
         let useWindowLevelGlass = useLiquidGlass && blendingMode == .behindWindow
 
         return ZStack {
-            if let material = materialOption?.material {
+            if usesThemeSolidBackground {
+                Color(nsColor: backdropBaseColor)
+            } else if let material = materialOption?.material {
                 // When using liquidGlass + behindWindow, window handles glass + tint
                 // Sidebar is fully transparent
                 if !useWindowLevelGlass {
